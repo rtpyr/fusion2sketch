@@ -15,3 +15,4 @@ For decisions, capture status, alternatives, rationale and evidence. For researc
 - [Downloaded reference review](../research/2026-12-07-downloaded-reference-review.md)
 - [Original stylization pipeline vs. ours, and pyLowStroke export](../research/2026-12-07-stylization-reference-comparison.md)
 - [OpenSketch study and concept-sketch stroke proposal](../research/2026-12-07-opensketch-concept-sketch.md)
+- [Training directly on OpenSketch: dataset audit, gaps and first experiment](../research/2026-12-07-opensketch-training-audit.md)
