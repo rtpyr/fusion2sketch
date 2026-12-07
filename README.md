@@ -8,8 +8,8 @@ CAD2Sketch is a Fusion 360 add-in that creates concept-sketch previews from sele
 2. Copy the complete `CAD2Sketch` folder to Fusion's Add-Ins directory:
    - Windows: `%appdata%\Autodesk\Autodesk Fusion 360\API\AddIns\CAD2Sketch`
    - macOS: `~/Library/Application Support/Autodesk/Autodesk Fusion 360/API/AddIns/CAD2Sketch`
-3. In Fusion, open **Utilities > Scripts and Add-Ins**, select **CAD2Sketch** under **My Add-Ins**, and click **Run**. Enabling the add-in opens its body-selection command.
-4. Select one or more bodies and adjust the settings. If you close the command, reopen it with the promoted **CAD2Sketch** button in the Utilities toolbar. Startup launch is disabled by default.
+3. In Fusion, open **Utilities > Scripts and Add-Ins**, select **CAD2Sketch** under **My Add-Ins**, and click **Run** to enable the add-in.
+4. Open its body-selection command with the promoted **CAD2Sketch** button in the Utilities toolbar, then select one or more bodies and adjust the settings. Startup launch is disabled by default.
 
 Fusion can also register an add-in from another folder: in **Scripts and Add-Ins**, use the **+** control to browse to the folder containing `CAD2Sketch.py` and `CAD2Sketch.manifest`. Autodesk's current [installation guide](https://help.autodesk.com/view/fusion360/ENU/?caas=caas%2Fsfdcarticles%2Fsfdcarticles%2FHow-to-install-an-ADD-IN-and-Script-in-Fusion-360.html) has screenshots and platform details.
 
