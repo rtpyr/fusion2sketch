@@ -32,10 +32,11 @@ def project_lines(lines, center, theta=60.0, phi=125.0, radius=1.4, padding=0.08
     camera_distance = max(diagonal * radius, 1e-9)
     projected = []
     for line in lines:
+        model_points = list(line.get('model_points', line['points']))
         samples = [project_point(point, center, basis, camera_distance) for point in line['points']]
         if len(samples) > 1:
             projected.append(dict(line, points=[(p[0], p[1]) for p in samples],
-                                  depths=[p[2] for p in samples]))
+                                  model_points=model_points, depths=[p[2] for p in samples]))
     if not projected:
         return []
     xs = [p[0] for line in projected for p in line['points']]
@@ -194,7 +195,8 @@ def _sample_profile(profile, t, default):
     if isinstance(profile, (int, float)):
         return float(profile)
     if isinstance(profile, dict):
-        profile = profile.get('opacities', profile.get('profile', []))
+        profile = profile.get('values', profile.get('profile', profile.get(
+            'opacities', profile.get('pressures', []))))
         if not profile:
             return default
     if profile and not isinstance(profile[0], (list, tuple)):
@@ -216,26 +218,57 @@ def _sample_profile(profile, t, default):
     return default
 
 
+def _overshoot_points(points, overshoot, target_points):
+    """Extend registered endpoint tangents using bank-provided overshoot data."""
+    if not overshoot or len(points) < 2:
+        return points
+    if isinstance(overshoot, dict):
+        start = overshoot.get('start', overshoot.get('leading', 0.0))
+        end = overshoot.get('end', overshoot.get('trailing', 0.0))
+    elif isinstance(overshoot, (list, tuple)):
+        values = list(overshoot) + [0.0, 0.0]
+        start, end = values[:2]
+    else:
+        start = end = overshoot
+    target_length = sum(((b[0]-a[0])**2 + (b[1]-a[1])**2) ** 0.5
+                        for a, b in zip(target_points, target_points[1:]))
+    # Bank overshoot can be a fraction of stroke length or a pixel distance.
+    scale = target_length if max(abs(float(start)), abs(float(end))) <= 1.0 else 1.0
+    start, end = float(start) * scale, float(end) * scale
+    first, second = points[0], points[1]
+    last, before = points[-1], points[-2]
+    first_len = max(((second[0]-first[0])**2 + (second[1]-first[1])**2) ** 0.5, 1e-12)
+    last_len = max(((last[0]-before[0])**2 + (last[1]-before[1])**2) ** 0.5, 1e-12)
+    return [(first[0]-(second[0]-first[0])*start/first_len,
+             first[1]-(second[1]-first[1])*start/first_len)] + list(points) + [
+        (last[0]+(last[0]-before[0])*end/last_len,
+         last[1]+(last[1]-before[1])*end/last_len)]
+
+
 def to_palette_payload(lines, width=1024, height=1024, roughness=0.6, stroke_profiles=None,
-                       stroke_bank=None, stroke_seed=0):
+                       stroke_bank=None, stroke_seed=0, stroke_top_k=10):
     from .stylization import match_stroke
-    result = []
+    result, matched_count = [], 0
     for index, line in enumerate(lines):
         kind = line.get('kind', 'feature')
         construction = kind not in ('feature', 'silhouette')
         profile = (stroke_profiles or {}).get(kind, {})
         points = line['points']
         pixel_points = [(round(x * width, 2), round(y * height, 2)) for x, y in points]
-        matched = match_stroke(pixel_points, stroke_bank, seed=stroke_seed + index) if stroke_bank else None
+        matched = match_stroke(pixel_points, stroke_bank, seed=stroke_seed + index,
+                               line=line, top_k=stroke_top_k) if stroke_bank else None
+        matched_count += int(matched is not None)
         width_profile = matched.get('pressure') if matched else profile.get('width_profile')
         opacity_profile = matched.get('opacity_profile') if matched else profile.get('opacity_profile')
-        profile_count = len(matched['points']) if matched else len(points)
+        stroke_points = (_overshoot_points(matched['points'], matched.get('overshoot'), pixel_points)
+                         if matched else None)
+        profile_count = len(stroke_points) if stroke_points else len(pixel_points)
         # Keep per-point pressure/opacity profiles for renderers that support
         # variable strokes while preserving compatibility with the simple canvas.
         result.append({
             'id': index,
             'points': [[x, y] for x, y in pixel_points],
-            'stroke_points': matched['points'] if matched else None,
+            'stroke_points': stroke_points,
             'width': profile.get('width', (1.0 if construction else 1.8) * (1.0 + roughness * 0.12)),
             'opacity': profile.get('opacity', (0.28 if construction else 0.9) * line.get('visibility', 1.0)),
             'pressure': [_sample_profile(width_profile, i / max(profile_count - 1, 1), 1.0)
@@ -243,5 +276,17 @@ def to_palette_payload(lines, width=1024, height=1024, roughness=0.6, stroke_pro
             'opacity_profile': [_sample_profile(opacity_profile, i / max(profile_count - 1, 1), 1.0)
                                 for i in range(profile_count)],
             'kind': kind,
+            'line_type': line.get('line_type', kind),
+            'feature_id': line.get('feature_id', line.get('sequence', index)),
+            'operation': line.get('operation'),
+            'feature_name': line.get('feature_name', ''),
+            'model_points': [[float(value) for value in point]
+                             for point in line.get('model_points', ())],
+            'style': matched.get('style') if matched else kind,
+            'designer': matched.get('designer') if matched else None,
+            'match_score': matched.get('error') if matched else None,
+            'stroke_source': matched.get('source_index') if matched else None,
         })
-    return {'width': width, 'height': height, 'roughness': roughness, 'lines': result}
+    return {'width': width, 'height': height, 'roughness': roughness,
+            'style_pipeline': 'bank-matched' if matched_count else 'procedural',
+            'matched_strokes': matched_count, 'lines': result}

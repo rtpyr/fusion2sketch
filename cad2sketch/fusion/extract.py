@@ -10,14 +10,26 @@ def _dot(a, b):
 
 
 def _sample_edge(edge, samples=16):
-    evaluator = edge.evaluator
-    ok, start, end = evaluator.getParameterExtents()
-    if not ok:
+    # Fusion evaluators can reject otherwise plausible parameters for some
+    # trimmed or periodic B-rep edges. Keep failures local to that sample so a
+    # single edge cannot abort the entire preview command.
+    try:
+        evaluator = edge.evaluator
+        ok, start, end = evaluator.getParameterExtents()
+    except Exception:
+        return []
+    if not ok or samples < 1:
         return []
     points = []
     for index in range(samples + 1):
         parameter = start + (end - start) * index / samples
-        ok, point = evaluator.getPointAtParameter(parameter)
+        try:
+            ok, point = evaluator.getPointAtParameter(parameter)
+        except Exception:
+            # Fusion evaluators can reject an isolated parameter on otherwise
+            # usable edges. Keep the remaining samples instead of aborting the
+            # entire body extraction.
+            continue
         if ok:
             points.append(_xyz(point))
     return points
@@ -138,7 +150,10 @@ def _timeline_record(row, index, child_index):
 
 
 def timeline_summary(design):
-    return [{key: value for key, value in row.items() if key != '_entity'}
+    # Timeline records retain live Fusion objects for the extractor. Only
+    # expose the plain metadata fields in the preview payload; neither row nor
+    # entity handles can be serialized by json.dumps.
+    return [{key: value for key, value in row.items() if not key.startswith('_')}
             for row in extract_timeline(design)]
 
 
@@ -188,6 +203,7 @@ def extract_timeline_history(design, component=None, center=None, direction=None
                     sketch_lines, sketch_constraints = extract_sketch_geometry_and_constraints(
                         feature, record['sequence'])
                     result.extend(sketch_lines)
+                    result.extend(_sketch_plane_scaffold(feature, record['sequence']))
                     if constraint_evidence is not None:
                         constraint_evidence.extend(sketch_constraints)
             except Exception:
@@ -272,6 +288,63 @@ def _visible_runs(points, component, center, direction, camera_distance):
     from ..core.visibility import split_visibility_runs
     flags = [_ray_is_occluded(component, point, center, direction, camera_distance) for point in points]
     return split_visibility_runs(points, flags)
+
+
+def _sketch_plane_scaffold(sketch, sequence):
+    """Build a light construction frame from a sketch's real model-space bounds."""
+    try:
+        from .constraints import _curve_points
+
+        x_axis = _xyz(sketch.xDirection)
+        y_axis = _xyz(sketch.yDirection)
+        origin = _xyz(sketch.origin)
+        x_length = sum(value * value for value in x_axis) ** 0.5
+        y_length = sum(value * value for value in y_axis) ** 0.5
+        if x_length <= 1e-9 or y_length <= 1e-9:
+            return []
+        x_axis = tuple(value / x_length for value in x_axis)
+        y_axis = tuple(value / y_length for value in y_axis)
+
+        points = []
+        curves = sketch.sketchCurves
+        for index in range(curves.count):
+            points.extend(_curve_points(sketch, curves.item(index), samples=8))
+        if len(points) < 2:
+            return []
+
+        x_values = [sum((point[i] - origin[i]) * x_axis[i] for i in range(3))
+                    for point in points]
+        y_values = [sum((point[i] - origin[i]) * y_axis[i] for i in range(3))
+                    for point in points]
+        x_min, x_max = min(x_values), max(x_values)
+        y_min, y_max = min(y_values), max(y_values)
+        span = max(x_max - x_min, y_max - y_min)
+        if span <= 1e-8:
+            return []
+        margin = span * 0.12
+        x_min, x_max = x_min - margin, x_max + margin
+        y_min, y_max = y_min - margin, y_max + margin
+
+        def point_at(x, y):
+            return tuple(origin[i] + x_axis[i] * x + y_axis[i] * y for i in range(3))
+
+        x_mid, y_mid = (x_min + x_max) * 0.5, (y_min + y_max) * 0.5
+        segments = [
+            ((x_min, y_min), (x_max, y_min)),
+            ((x_max, y_min), (x_max, y_max)),
+            ((x_max, y_max), (x_min, y_max)),
+            ((x_min, y_max), (x_min, y_min)),
+            ((x_mid, y_min), (x_mid, y_max)),
+            ((x_min, y_mid), (x_max, y_mid)),
+        ]
+        return [{'points': [point_at(*a), point_at(*b)], 'kind': 'scaffold',
+                 'priority': 0.1, 'visibility': 0.7, 'clutter': 0.0,
+                 'sequence': sequence + 10 + index, 'operation': 'sketch-scaffold',
+                 'scaffold_group': 'sketch-plane:%d' % sequence}
+                for index, (a, b) in enumerate(segments)]
+    except Exception:
+        # A sketch with incomplete plane metadata still keeps its authored curves.
+        return []
 
 
 def _feature_construction_lines(feature, sequence):
@@ -401,6 +474,8 @@ def extract_bodies(bodies, theta, phi, include_construction=True, component=None
         for body in bodies:
             box = body.boundingBox
             lo, hi = box.minPoint, box.maxPoint
+            lower = (lo.x, lo.y, lo.z)
+            upper = (hi.x, hi.y, hi.z)
             corners = [(lo.x, lo.y, lo.z), (hi.x, lo.y, lo.z),
                        (hi.x, hi.y, lo.z), (lo.x, hi.y, lo.z),
                        (lo.x, lo.y, hi.z), (hi.x, lo.y, hi.z),
@@ -410,6 +485,29 @@ def extract_bodies(bodies, theta, phi, include_construction=True, component=None
                               'priority': 0.12, 'visibility': 0.65, 'clutter': 0.0,
                               'sequence': -1, 'operation': 'envelope'})
                 sequence += 1
+            # Add a light two-division grid to the three envelope faces that
+            # face the camera. Perspective projection turns these axis-aligned
+            # guides into the volume scaffold used to establish depth.
+            for fixed_axis in range(3):
+                varying_axes = [axis for axis in range(3) if axis != fixed_axis]
+                for side in (0, 1):
+                    normal = [0.0, 0.0, 0.0]
+                    normal[fixed_axis] = 1.0 if side else -1.0
+                    if _dot(normal, direction) <= 0:
+                        continue
+                    fixed_value = upper[fixed_axis] if side else lower[fixed_axis]
+                    for fraction in (1.0 / 3.0, 2.0 / 3.0):
+                        for along_axis, offset_axis in (varying_axes, varying_axes[::-1]):
+                            start, end = list(lower), list(lower)
+                            start[fixed_axis] = end[fixed_axis] = fixed_value
+                            offset_low, offset_high = lower[offset_axis], upper[offset_axis]
+                            start[offset_axis] = end[offset_axis] = (
+                                offset_low + (offset_high - offset_low) * fraction)
+                            start[along_axis], end[along_axis] = lower[along_axis], upper[along_axis]
+                            lines.append({'points': [tuple(start), tuple(end)], 'kind': 'scaffold',
+                                          'priority': 0.06, 'visibility': 0.45, 'clutter': 0.0,
+                                          'sequence': -1, 'operation': 'envelope-grid'})
+                            sequence += 1
     if design and constraint_evidence:
         from ..core.constraint_evidence import attach_constraint_evidence
         attach_constraint_evidence(lines, constraint_evidence)

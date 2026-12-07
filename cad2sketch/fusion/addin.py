@@ -2,7 +2,10 @@
 
 import json
 import os
+import tempfile
+import time
 import traceback
+from math import acos, atan2, degrees, sqrt
 
 import adsk.core
 import adsk.fusion
@@ -15,6 +18,8 @@ _app = adsk.core.Application.get()
 _ui = _app.userInterface
 _handlers = []
 _palette_id = 'CAD2SketchPreview'
+_toolbar_panel_id = 'CAD2SketchToolbarPanel'
+_toolbar_panel = None
 _last_payload = '{}'
 
 
@@ -25,6 +30,12 @@ def _remember(event, handler):
 
 def _log(message):
     try:
+        with open(os.path.join(tempfile.gettempdir(), 'CAD2Sketch_runtime.log'),
+                  'a', encoding='utf-8') as log_file:
+            log_file.write('%s %s\n' % (time.strftime('%Y-%m-%d %H:%M:%S'), message))
+    except Exception:
+        pass
+    try:
         adsk.core.Application.log('[CAD2Sketch] ' + str(message),
                                   adsk.core.LogLevels.InfoLogLevel,
                                   adsk.core.LogTypes.FileLogType)
@@ -32,12 +43,37 @@ def _log(message):
         pass
 
 
+def _viewport_camera_angles():
+    """Translate Fusion's active camera direction into CAD2Sketch angles."""
+    try:
+        viewport = _app.activeViewport
+        camera = viewport.camera if viewport else None
+        if not camera:
+            return 60.0, 125.0
+        eye, target = camera.eye, camera.target
+        delta = (eye.x - target.x, eye.y - target.y, eye.z - target.z)
+        distance = sqrt(sum(value * value for value in delta))
+        if distance <= 1e-9:
+            return 60.0, 125.0
+        theta = degrees(acos(max(-1.0, min(1.0, delta[2] / distance))))
+        phi = degrees(atan2(delta[1], delta[0])) % 360.0
+        return theta, phi
+    except Exception:
+        return 60.0, 125.0
+
+
 class _Created(adsk.core.CommandCreatedEventHandler):
     def __init__(self):
         super().__init__()
 
     def notify(self, args):
+        _log('command created')
         command = args.command
+        # Bind execution before building the command UI so an input-creation
+        # failure cannot leave the OK button without an execute handler.
+        execute_handler = _Execute()
+        _remember(command.execute, execute_handler)
+        _log('execute handler attached')
         inputs = command.commandInputs
         geometry = inputs.addGroupCommandInput('geometry', 'Geometry')
         geometry.isExpanded = True
@@ -49,8 +85,11 @@ class _Created(adsk.core.CommandCreatedEventHandler):
         camera = inputs.addGroupCommandInput('camera', 'Camera')
         camera.isExpanded = True
         camera_inputs = camera.children
-        camera_inputs.addFloatSpinnerCommandInput('theta', 'Theta', '', 0, 180, 60, 1)
-        camera_inputs.addFloatSpinnerCommandInput('phi', 'Phi', '', 0, 360, 125, 1)
+        theta_default, phi_default = _viewport_camera_angles()
+        _log('camera defaults from Fusion viewport: theta=%.2f phi=%.2f' %
+             (theta_default, phi_default))
+        camera_inputs.addFloatSpinnerCommandInput('theta', 'Theta', '', 0, 180, 1, theta_default)
+        camera_inputs.addFloatSpinnerCommandInput('phi', 'Phi', '', 0, 360, 1, phi_default)
         camera_inputs.addValueInput('radius', 'Distance (bounding-box diagonals)', '',
                                     adsk.core.ValueInput.createByReal(1.4))
 
@@ -60,6 +99,17 @@ class _Created(adsk.core.CommandCreatedEventHandler):
             'construction', 'Include construction candidates', True, '', True)
         construction_input.tooltipDescription = (
             'Includes the current envelope, sketch scaffold, profile, section, and projection candidates.')
+
+        ablations = inputs.addGroupCommandInput('ablations', 'Line ablations')
+        ablations.isExpanded = False
+        final_only = ablations.children.addBoolValueInput(
+            'finalOnly', 'Final-shape feature and silhouette lines only', True, '', True)
+        final_only.tooltipDescription = (
+            'Hides historical feature edges while keeping the largest sketch frame and final shape. Turn off to show all timeline edges and frames.')
+        visible_only = ablations.children.addBoolValueInput(
+            'visibleOnly', 'Remove hidden line segments', True, '', False)
+        visible_only.tooltipDescription = (
+            'Drops sampled line runs classified as hidden by Fusion ray queries.')
 
         visibility = inputs.addGroupCommandInput('visibilityGroup', 'Visibility')
         visibility.isExpanded = False
@@ -90,25 +140,55 @@ class _Created(adsk.core.CommandCreatedEventHandler):
         style = inputs.addGroupCommandInput('style', 'Drawing Style')
         style.isExpanded = True
         style_inputs = style.children
-        style_inputs.addIntegerSpinnerCommandInput('roughness', 'Stroke roughness (%)', 0, 100, 5, 60)
+        roughness_input = style_inputs.addIntegerSpinnerCommandInput(
+            'roughness', 'Stroke roughness (%)', 0, 100, 5, 60)
+        execute_handler.roughness_input = roughness_input
+        use_bank = style_inputs.addBoolValueInput(
+            'useStrokeBank', 'Match strokes from JSON bank', True, '', True)
+        execute_handler.use_stroke_bank_input = use_bank
+        use_bank.tooltipDescription = (
+            'Uses line-type and shape-aware matching, then applies the bank stroke geometry and style profiles.')
+        bank_path = os.path.abspath(os.path.join(
+            os.path.dirname(__file__), '..', 'data', 'stroke_bank.json'))
+        bank_input = style_inputs.addStringValueInput(
+            'strokeBankPath', 'Stroke bank JSON', bank_path, False)
+        execute_handler.stroke_bank_path_input = bank_input
+        bank_input.tooltipDescription = (
+            'Optional external stroke bank. Entries may include points, stroke_type, line_types, '
+            'designer, pressure, opacity_profile, and overshoot.')
+        match_top_k_input = style_inputs.addIntegerSpinnerCommandInput(
+            'matchTopK', 'Choose among best matches', 1, 50, 1, 10)
+        execute_handler.match_top_k_input = match_top_k_input
+        style_seed_input = style_inputs.addIntegerSpinnerCommandInput(
+            'styleSeed', 'Style variation seed', 0, 1000000, 1, 0)
+        execute_handler.style_seed_input = style_seed_input
         resolution = style_inputs.addDropDownCommandInput(
             'resolution', 'Export resolution', adsk.core.DropDownStyles.TextListDropDownStyle)
+        execute_handler.resolution_input = resolution
         for size in (512, 1024, 2048):
             resolution.listItems.add('%d × %d' % (size, size), size == 1024, str(size))
-        _remember(command.execute, _Execute())
+        _log('command inputs created')
 
 
 class _Execute(adsk.core.CommandEventHandler):
     def __init__(self):
         super().__init__()
+        self.stroke_bank_path_input = None
+        self.resolution_input = None
+        self.roughness_input = None
+        self.use_stroke_bank_input = None
+        self.match_top_k_input = None
+        self.style_seed_input = None
 
     def notify(self, args):
         global _last_payload
         try:
+            _log('execute started')
             inputs = args.firingEvent.sender.commandInputs
             geometry_inputs = inputs.itemById('geometry').children
             camera_inputs = inputs.itemById('camera').children
             construction_inputs = inputs.itemById('constructionGroup').children
+            ablation_inputs = inputs.itemById('ablations').children
             visibility_inputs = inputs.itemById('visibilityGroup').children
             optimization_inputs = inputs.itemById('optimization').children
             style_inputs = inputs.itemById('style').children
@@ -120,6 +200,29 @@ class _Execute(adsk.core.CommandEventHandler):
             lines, center = extract_bodies(bodies, theta, phi,
                 construction_inputs.itemById('construction').value, component,
                 camera_inputs.itemById('radius').value, design)
+            _log('geometry extraction completed: %d candidates' % len(lines))
+            all_candidates = [dict(line, model_points=list(line.get('points', ()))) for line in lines]
+            if ablation_inputs.itemById('finalOnly').value:
+                sketch_frame_lengths = {}
+                for line in lines:
+                    group = line.get('scaffold_group')
+                    points = line.get('points', ())
+                    if line.get('operation') != 'sketch-scaffold' or not group or len(points) < 2:
+                        continue
+                    length = sum((points[-1][axis] - points[0][axis]) ** 2
+                                 for axis in range(3)) ** 0.5
+                    sketch_frame_lengths[group] = sketch_frame_lengths.get(group, 0.0) + length
+                primary_sketch_frame = max(sketch_frame_lengths, key=sketch_frame_lengths.get) \
+                    if sketch_frame_lengths else None
+                lines = [line for line in lines
+                         if (line.get('operation') in ('final-brep', 'final-brep-silhouette')
+                             and line.get('kind') in ('feature', 'silhouette'))
+                         or (line.get('kind') == 'scaffold'
+                             and (line.get('operation') == 'envelope'
+                                  or (line.get('operation') == 'sketch-scaffold'
+                                      and line.get('scaffold_group') == primary_sketch_frame)))]
+            if ablation_inputs.itemById('visibleOnly').value:
+                lines = [line for line in lines if line.get('visibility', 1.0) >= 0.5]
             # Selection intersections, occlusions, and midpoint candidate
             # classification are defined in drawing space, so project before
             # invoking either the Gurobi model or the heuristic.
@@ -132,17 +235,50 @@ class _Execute(adsk.core.CommandEventHandler):
                                  optimization_inputs.itemById('allLines').value,
                                  construction_weight=optimization_inputs.itemById('constructionWeight').value,
                                  solver=optimization_inputs.itemById('solver').selectedItem.name)
+            _log('line selection completed: %d strokes' % len(lines))
             if not visibility_inputs.itemById('visibilityAware').value:
                 for line in lines:
                     line['visibility'] = line.pop('render_visibility')
-            stroke_bank_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'data', 'stroke_bank.json'))
-            stroke_bank = load_stroke_bank(stroke_bank_path) if os.path.exists(stroke_bank_path) else None
-            resolution_name = style_inputs.itemById('resolution').selectedItem.name
-            resolution = int(resolution_name.split(' ')[0])
+            default_bank_path = os.path.abspath(os.path.join(
+                os.path.dirname(__file__), '..', 'data', 'stroke_bank.json'))
+            stroke_bank_path = (self.stroke_bank_path_input.value.strip()
+                                if self.stroke_bank_path_input is not None else default_bank_path)
+            if self.stroke_bank_path_input is None:
+                _log('stroke bank path input unavailable; using default path')
+            use_stroke_bank = (self.use_stroke_bank_input.value
+                               if self.use_stroke_bank_input is not None else False)
+            stroke_bank = (load_stroke_bank(stroke_bank_path)
+                           if use_stroke_bank and os.path.isfile(stroke_bank_path) else None)
+            selected_resolution = (self.resolution_input.selectedItem
+                                   if self.resolution_input is not None else None)
+            resolution = int(selected_resolution.name.split(' ')[0]) if selected_resolution else 1024
             payload = to_palette_payload(lines,
                 width=resolution, height=resolution,
-                roughness=style_inputs.itemById('roughness').value / 100.0,
-                stroke_bank=stroke_bank)
+                roughness=(self.roughness_input.value / 100.0
+                           if self.roughness_input is not None else 0.6),
+                stroke_bank=stroke_bank,
+                stroke_seed=(self.style_seed_input.value
+                             if self.style_seed_input is not None else 0),
+                stroke_top_k=(self.match_top_k_input.value
+                              if self.match_top_k_input is not None else 10))
+            model_points = [point for line in all_candidates
+                            for point in line.get('model_points', line.get('points', ()))]
+            payload['camera'] = {
+                'theta': theta, 'phi': phi,
+                'radius': camera_inputs.itemById('radius').value,
+                'center': list(center),
+            }
+            payload['model_bounds'] = {
+                'min': [min(point[i] for point in model_points) for i in range(3)] if model_points else list(center),
+                'max': [max(point[i] for point in model_points) for i in range(3)] if model_points else list(center),
+            }
+            payload['feature_lines_3d'] = [
+                {'points': line.get('model_points', ()), 'kind': line.get('kind', 'feature'),
+                 'feature_id': line.get('feature_id', line.get('sequence', index)),
+                 'line_type': line.get('kind', 'feature'),
+                 'operation': line.get('operation'), 'feature_name': line.get('feature_name', '')}
+                for index, line in enumerate(all_candidates)
+                if line.get('kind') in ('feature', 'silhouette', 'operation-profile')]
             payload['timeline'] = timeline_summary(design) if design else []
             _last_payload = json.dumps(payload)
             palette = _app.userInterface.palettes.itemById(_palette_id)
@@ -150,26 +286,35 @@ class _Execute(adsk.core.CommandEventHandler):
                 page = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'ui', 'preview.html'))
                 palette = _app.userInterface.palettes.add(_palette_id, 'CAD2Sketch Preview',
                     'file:///' + page.replace('\\', '/'), True, True, True, 520, 580)
-                _remember(palette.incomingFromHTML, _Incoming())
+                _remember(palette.incomingFromHTML, _Incoming(palette))
+            palette.isVisible = True
+            _log('sending preview with %d strokes' % len(payload['lines']))
             palette.sendInfoToHTML('render', _last_payload)
         except:
-            _ui.messageBox('CAD2Sketch could not generate the preview:\n' + traceback.format_exc())
+            error = traceback.format_exc()
+            _log('execute failed:\n' + error)
+            _ui.messageBox('CAD2Sketch could not generate the preview:\n' + error)
 
 
 class _Incoming(adsk.core.HTMLEventHandler):
-    def __init__(self):
+    def __init__(self, palette):
         super().__init__()
+        self.palette = palette
 
     def notify(self, args):
         try:
             message = json.loads(args.data)
             if message.get('action') == 'ready':
-                args.sender.sendInfoToHTML('render', _last_payload)
+                _log('preview page requested render data')
+                self.palette.sendInfoToHTML('render', _last_payload)
         except:
-            _ui.messageBox('CAD2Sketch preview palette error:\n' + traceback.format_exc())
+            error = traceback.format_exc()
+            _log('preview palette callback failed:\n' + error)
+            _ui.messageBox('CAD2Sketch preview palette error:\n' + error)
 
 
 def run(context):
+    global _toolbar_panel
     _log('run entered')
     try:
         command_def = _ui.commandDefinitions.itemById('CAD2SketchGenerate')
@@ -184,7 +329,23 @@ def run(context):
                 control = panel.controls.addCommand(command_def)
             if control:
                 control.isPromoted = True
-        _log('run completed; panel=%s control=%s' % (bool(panel), bool(control) if panel else False))
+
+        toolbar_tab = _ui.activeToolbarTab
+        if toolbar_tab:
+            _toolbar_panel = toolbar_tab.toolbarPanels.itemById(_toolbar_panel_id)
+            if not _toolbar_panel:
+                _toolbar_panel = toolbar_tab.toolbarPanels.add(
+                    _toolbar_panel_id, 'CAD2Sketch')
+            if _toolbar_panel:
+                toolbar_control = _toolbar_panel.controls.itemById('CAD2SketchGenerate')
+                if not toolbar_control:
+                    toolbar_control = _toolbar_panel.controls.addCommand(command_def)
+                if toolbar_control:
+                    toolbar_control.isPromotedByDefault = True
+                    toolbar_control.isPromoted = True
+        _log('run completed; addinsPanel=%s addinsControl=%s toolbarTab=%s toolbarPanel=%s' %
+             (bool(panel), bool(control) if panel else False,
+              toolbar_tab.id if toolbar_tab else None, bool(_toolbar_panel)))
     except:
         error = traceback.format_exc()
         _log('run failed:\n' + error)
@@ -192,6 +353,7 @@ def run(context):
 
 
 def stop(context):
+    global _toolbar_panel
     _log('stop entered')
     try:
         palette = _ui.palettes.itemById(_palette_id)
@@ -201,6 +363,12 @@ def stop(context):
         control = panel.controls.itemById('CAD2SketchGenerate') if panel else None
         if control:
             control.deleteMe()
+        if _toolbar_panel:
+            toolbar_control = _toolbar_panel.controls.itemById('CAD2SketchGenerate')
+            if toolbar_control:
+                toolbar_control.deleteMe()
+            _toolbar_panel.deleteMe()
+            _toolbar_panel = None
         definition = _ui.commandDefinitions.itemById('CAD2SketchGenerate')
         if definition:
             definition.deleteMe()
