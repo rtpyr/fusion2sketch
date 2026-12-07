@@ -44,3 +44,9 @@ An optional stroke bank can be supplied at `cad2sketch/data/stroke_bank.json`. I
 - `docs/`: setup, architecture, research notes, and project knowledge index.
 
 The add-in's internal name, manifest name, and Fusion display name are all **CAD2Sketch**.
+
+## Credits and attribution
+
+This project is inspired by the research work **“CAD2Sketch: Generating Concept Sketches from CAD Sequences”** by Felix Hähnlein, Changjian Li, Niloy J. Mitra, and Adrien Bousseau, published in *ACM Transactions on Graphics* 41(6), 2022. See the [research project page](https://ns.inria.fr/d3/cad2sketch/), the [original research repository](https://gitlab.inria.fr/D3/cad2sketch), and the [paper DOI](https://doi.org/10.1145/3550454.3555488).
+
+This Fusion 360 add-in is an independent implementation informed by that publication. It does not include the original repository's source code or OpenSketch stroke assets. The original research repository is credited here and has not been modified.
