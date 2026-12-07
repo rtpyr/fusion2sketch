@@ -28,6 +28,13 @@ class ProjectionTests(unittest.TestCase):
         self.assertAlmostEqual(projected[0]['points'][0][1], 0.5)
         self.assertAlmostEqual(projected[0]['points'][1][1], 0.5)
 
+    def test_projection_frames_model_not_oversized_scaffold(self):
+        part = {'points': [(0, -1, 0), (0, 1, 0)], 'kind': 'feature'}
+        guide = {'points': [(0, -50, 0), (0, 50, 0)], 'kind': 'scaffold'}
+        alone = project_lines([part], (0, 0, 0), 90, 0)
+        with_guide = project_lines([part, guide], (0, 0, 0), 90, 0)
+        self.assertEqual(alone[0]['points'], with_guide[0]['points'])
+
     def test_project_point_reports_camera_depth(self):
         basis = camera_basis(0, 0)
         _, _, depth = project_point((0, 0, 1), (0, 0, 0), basis, 10)

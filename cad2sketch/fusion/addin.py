@@ -215,11 +215,30 @@ class _Execute(adsk.core.CommandEventHandler):
             _log('geometry extraction completed: %d candidates' % len(lines))
             all_candidates = [dict(line, model_points=list(line.get('points', ()))) for line in lines]
             if ablation_inputs.itemById('finalOnly').value:
+                # Ignore sketch frames that reach well outside the part (e.g.
+                # sketches with long construction geometry); they otherwise
+                # win the "largest frame" pick and dominate the drawing.
+                body_points = [point for line in lines
+                               if line.get('operation') in ('final-brep', 'final-brep-silhouette')
+                               for point in line.get('points', ())]
+                if body_points:
+                    body_min = [min(point[i] for point in body_points) for i in range(3)]
+                    body_max = [max(point[i] for point in body_points) for i in range(3)]
+                    slack = 0.25 * sum((body_max[i] - body_min[i]) ** 2 for i in range(3)) ** 0.5
+                else:
+                    body_min = body_max = None
+                oversized_groups = set()
+                for line in lines:
+                    if line.get('operation') == 'sketch-scaffold' and body_min is not None and any(
+                            point[i] < body_min[i] - slack or point[i] > body_max[i] + slack
+                            for point in line.get('points', ()) for i in range(3)):
+                        oversized_groups.add(line.get('scaffold_group'))
                 sketch_frame_lengths = {}
                 for line in lines:
                     group = line.get('scaffold_group')
                     points = line.get('points', ())
-                    if line.get('operation') != 'sketch-scaffold' or not group or len(points) < 2:
+                    if (line.get('operation') != 'sketch-scaffold' or not group
+                            or group in oversized_groups or len(points) < 2):
                         continue
                     length = sum((points[-1][axis] - points[0][axis]) ** 2
                                  for axis in range(3)) ** 0.5

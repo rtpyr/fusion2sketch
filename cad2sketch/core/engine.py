@@ -27,7 +27,12 @@ def project_lines(lines, center, theta=60.0, phi=125.0, radius=1.4, padding=0.08
     source_points = [point for line in lines for point in line['points']]
     if not source_points:
         return []
-    diagonal = sqrt(sum((max(p[i] for p in source_points) - min(p[i] for p in source_points)) ** 2
+    # Frame the camera on the model itself. Scaffold guides (sketch-plane
+    # frames, envelope grids) can extend far past the part; letting them drive
+    # the camera distance and fit shrinks the model into a corner.
+    fit_points = [point for line in lines if line.get('kind') != 'scaffold'
+                  for point in line['points']] or source_points
+    diagonal = sqrt(sum((max(p[i] for p in fit_points) - min(p[i] for p in fit_points)) ** 2
                         for i in range(3)))
     camera_distance = max(diagonal * radius, 1e-9)
     projected = []
@@ -39,8 +44,9 @@ def project_lines(lines, center, theta=60.0, phi=125.0, radius=1.4, padding=0.08
                                   model_points=model_points, depths=[p[2] for p in samples]))
     if not projected:
         return []
-    xs = [p[0] for line in projected for p in line['points']]
-    ys = [p[1] for line in projected for p in line['points']]
+    fit_projected = [line for line in projected if line.get('kind') != 'scaffold'] or projected
+    xs = [p[0] for line in fit_projected for p in line['points']]
+    ys = [p[1] for line in fit_projected for p in line['points']]
     width, height = max(max(xs) - min(xs), 1e-9), max(max(ys) - min(ys), 1e-9)
     scale = min(1.0 / width, 1.0 / height) * (1.0 - 2.0 * padding)
     cx, cy = (min(xs) + max(xs)) / 2.0, (min(ys) + max(ys)) / 2.0
