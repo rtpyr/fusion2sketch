@@ -168,8 +168,17 @@ def run(context):
                 'CAD2SketchGenerate', 'CAD2Sketch', 'Generate a concept sketch preview from selected bodies.')
         _remember(command_def.commandCreated, _Created())
         panel = _ui.allToolbarPanels.itemById('SolidScriptsAddinsPanel')
-        if panel and not panel.controls.itemById('CAD2SketchGenerate'):
-            panel.controls.addCommand(command_def)
+        if panel:
+            control = panel.controls.itemById('CAD2SketchGenerate')
+            if not control:
+                control = panel.controls.addCommand(command_def)
+            if control:
+                control.isPromoted = True
+
+        # Make activating the add-in visibly open its body-selection command.
+        # The user can run it again later from the promoted toolbar button.
+        if not command_def.execute():
+            _ui.messageBox('CAD2Sketch is running. Use the CAD2Sketch button in the Utilities toolbar to open it.')
     except:
         _ui.messageBox('CAD2Sketch failed to start:\n' + traceback.format_exc())
 
