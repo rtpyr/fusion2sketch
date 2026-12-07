@@ -23,6 +23,15 @@ def _remember(event, handler):
     _handlers.append(handler)
 
 
+def _log(message):
+    try:
+        adsk.core.Application.log('[CAD2Sketch] ' + str(message),
+                                  adsk.core.LogLevels.InfoLogLevel,
+                                  adsk.core.LogTypes.FileLogType)
+    except:
+        pass
+
+
 class _Created(adsk.core.CommandCreatedEventHandler):
     def __init__(self):
         super().__init__()
@@ -161,6 +170,7 @@ class _Incoming(adsk.core.HTMLEventHandler):
 
 
 def run(context):
+    _log('run entered')
     try:
         command_def = _ui.commandDefinitions.itemById('CAD2SketchGenerate')
         if not command_def:
@@ -174,11 +184,15 @@ def run(context):
                 control = panel.controls.addCommand(command_def)
             if control:
                 control.isPromoted = True
+        _log('run completed; panel=%s control=%s' % (bool(panel), bool(control) if panel else False))
     except:
-        _ui.messageBox('CAD2Sketch failed to start:\n' + traceback.format_exc())
+        error = traceback.format_exc()
+        _log('run failed:\n' + error)
+        _ui.messageBox('CAD2Sketch failed to start:\n' + error)
 
 
 def stop(context):
+    _log('stop entered')
     try:
         palette = _ui.palettes.itemById(_palette_id)
         if palette:
@@ -190,6 +204,8 @@ def stop(context):
         definition = _ui.commandDefinitions.itemById('CAD2SketchGenerate')
         if definition:
             definition.deleteMe()
+        _log('stop completed')
     except:
-        pass
-    _handlers.clear()
+        _log('stop failed:\n' + traceback.format_exc())
+    finally:
+        _handlers.clear()
