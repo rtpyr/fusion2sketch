@@ -1,0 +1,10 @@
+{
+  "autodeskProduct": "Fusion",
+  "type": "addin",
+  "name": "CAD2Sketch",
+  "author": "CAD2Sketch contributors",
+  "description": { "1033": "Generate concept sketch previews from Fusion 360 B-rep bodies." },
+  "version": "0.1.0",
+  "runOnStartup": false,
+  "supportedOS": "windows|mac"
+}

@@ -1,0 +1,51 @@
+# Python bytecode and test/tool caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local Python environments and build output
+.venv/
+.venv-*/
+venv/
+env/
+build/
+dist/
+*.egg-info/
+
+# IDE and operating-system files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Logs, temporary files, and editor backups
+*.log
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+
+# Local configuration, secrets, certificates, and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+secrets.json
+
+# Gurobi license and environment configuration
+gurobi.lic
+gurobi.env
+*.lic
+
+# Optional user-provided / potentially licensed stroke assets
+cad2sketch/data/stroke_bank.json

@@ -1,0 +1,10 @@
+{
+  "name": "feature line suppresses duplicate construction line",
+  "clutter_weight": 0.9,
+  "construction_weight": 0.5,
+  "lines": [
+    {"id": "feature-0", "kind": "feature", "sequence": 0, "visibility": 1.0, "priority": 1.0, "points": [[0.1, 0.5], [0.9, 0.5]]},
+    {"id": "duplicate-grid", "kind": "scaffold", "sequence": 1, "visibility": 1.0, "priority": 0.12, "points": [[0.1, 0.5], [0.9, 0.5]]}
+  ],
+  "expected_selected_ids": ["feature-0"]
+}

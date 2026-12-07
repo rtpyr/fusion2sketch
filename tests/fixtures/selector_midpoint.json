@@ -1,0 +1,30 @@
+{
+  "lambda_1": 0.5,
+  "lambda_2": 0.1,
+  "expected_selected_ids": [
+    "midline", "midperp", "p0perp", "p0diag", "p1perp", "p1diag", "last", "affected"
+  ],
+  "lines": [
+    {"id":"midline","kind":"feature","sequence":0,"visibility":1.0,"points":[[-1,0],[1,0]],"depths":[1,1]},
+    {"id":"midperp","kind":"feature","sequence":1,"visibility":1.0,"points":[[0,-1],[0,1]],"depths":[1,1]},
+    {"id":"p0perp","kind":"feature","sequence":2,"visibility":1.0,"points":[[-1,-1],[-1,1]],"depths":[1,1]},
+    {"id":"p0diag","kind":"feature","sequence":3,"visibility":1.0,"points":[[-1,0],[0,1]],"depths":[1,1]},
+    {"id":"p1perp","kind":"feature","sequence":4,"visibility":1.0,"points":[[1,-1],[1,1]],"depths":[1,1]},
+    {"id":"p1diag","kind":"feature","sequence":5,"visibility":1.0,"points":[[1,0],[0,1]],"depths":[1,1]},
+    {"id":"last","kind":"feature","sequence":6,"visibility":1.0,"points":[[-1,1],[1,1]],"depths":[1,1]},
+    {
+      "id":"affected","kind":"feature","sequence":7,"visibility":1.0,
+      "points":[[-2,-2],[2,2]],"depths":[1,1],
+      "midpoint_groups":[{
+        "id":"midpoint-case",
+        "midpoint_line_ids":["midline"],
+        "midpoint_perp_line_ids":["midperp"],
+        "p0_perp_line_ids":["p0perp"],
+        "p0_diag_line_ids":["p0diag"],
+        "p1_perp_line_ids":["p1perp"],
+        "p1_diag_line_ids":["p1diag"],
+        "last_line_ids":["last"]
+      }]
+    }
+  ]
+}

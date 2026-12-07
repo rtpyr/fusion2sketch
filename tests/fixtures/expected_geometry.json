@@ -1,0 +1,20 @@
+{
+  "units": "Fusion internal centimeters",
+  "models": [
+    {
+      "name": "CAD2Sketch Prism",
+      "operation_sequence": ["sketch", "extrude"],
+      "bounding_box_min": [0.0, 0.0, 0.0],
+      "bounding_box_max": [10.0, 8.0, 4.0],
+      "expected_topology": {"solid_bodies": 1, "planar_faces": 6, "edges": 12}
+    },
+    {
+      "name": "CAD2Sketch Extrusion Hole",
+      "operation_sequence": ["sketch", "extrude", "sketch", "extrude"],
+      "bounding_box_min": [0.0, 0.0, 0.0],
+      "bounding_box_max": [20.0, 16.0, 6.0],
+      "features": ["base extrusion", "through-cut extrusion"],
+      "note": "Exact boundary-edge count can vary with Fusion's seam-edge representation; compare the ray-classified line geometry and bounding box."
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "lambda_1": 0.5,
+  "lambda_2": 0.1,
+  "expected_selected_ids": ["extrude-line", "path-start", "path-middle", "path-end"],
+  "lines": [
+    {"id":"extrude-line","kind":"feature","selection_class":"extrude_line","sequence":4,"visibility":1.0,"points":[[0,0.5],[1,0.5]],"depths":[1,1],"requires_extrusion_path":true,
+      "extrusion_path_graphs":[{"plane_id":"profile","nodes":["path-start","path-middle","path-end"],"edges":[["path-start","path-middle"],["path-middle","path-end"]],"start_ids":["path-start"],"end_ids":["path-end"]}]},
+    {"id":"path-start","kind":"feature","sequence":0,"visibility":1.0,"points":[[0,0.1],[0,0.9]],"depths":[1,1]},
+    {"id":"path-middle","kind":"feature","sequence":1,"visibility":1.0,"points":[[0.5,0.1],[0.5,0.9]],"depths":[1,1]},
+    {"id":"path-end","kind":"feature","sequence":2,"visibility":1.0,"points":[[1,0.1],[1,0.9]],"depths":[1,1]}
+  ]
+}
