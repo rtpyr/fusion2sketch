@@ -140,6 +140,17 @@ class _Created(adsk.core.CommandCreatedEventHandler):
         style = inputs.addGroupCommandInput('style', 'Drawing Style')
         style.isExpanded = True
         style_inputs = style.children
+        concept_style = style_inputs.addDropDownCommandInput(
+            'conceptStyle', 'Concept stroke model', adsk.core.DropDownStyles.TextListDropDownStyle)
+        concept_style.listItems.add('Current', True, 'Existing renderer: roughness and optional stroke bank')
+        concept_style.listItems.add('OpenSketch procedural', False,
+                                    'Rule-based pen passes calibrated on OpenSketch designer strokes')
+        concept_style.listItems.add('OpenSketch learned', False,
+                                    'Pen passes sampled from a small model fitted on OpenSketch strokes')
+        concept_style.tooltipDescription = (
+            'OpenSketch models draw each selected line as one or more light, overlapping, tapered pen '
+            'passes with measured overshoot and trajectory variation. Line selection is unchanged.')
+        execute_handler.concept_style_input = concept_style
         roughness_input = style_inputs.addIntegerSpinnerCommandInput(
             'roughness', 'Stroke roughness (%)', 0, 100, 5, 60)
         execute_handler.roughness_input = roughness_input
@@ -179,6 +190,7 @@ class _Execute(adsk.core.CommandEventHandler):
         self.use_stroke_bank_input = None
         self.match_top_k_input = None
         self.style_seed_input = None
+        self.concept_style_input = None
 
     def notify(self, args):
         global _last_payload
@@ -252,6 +264,11 @@ class _Execute(adsk.core.CommandEventHandler):
             selected_resolution = (self.resolution_input.selectedItem
                                    if self.resolution_input is not None else None)
             resolution = int(selected_resolution.name.split(' ')[0]) if selected_resolution else 1024
+            concept_item = (self.concept_style_input.selectedItem
+                            if self.concept_style_input is not None else None)
+            concept_style = {'OpenSketch procedural': 'procedural',
+                             'OpenSketch learned': 'learned'}.get(
+                                 concept_item.name if concept_item else '', None)
             payload = to_palette_payload(lines,
                 width=resolution, height=resolution,
                 roughness=(self.roughness_input.value / 100.0
@@ -260,7 +277,8 @@ class _Execute(adsk.core.CommandEventHandler):
                 stroke_seed=(self.style_seed_input.value
                              if self.style_seed_input is not None else 0),
                 stroke_top_k=(self.match_top_k_input.value
-                              if self.match_top_k_input is not None else 10))
+                              if self.match_top_k_input is not None else 10),
+                concept_style=concept_style)
             model_points = [point for line in all_candidates
                             for point in line.get('model_points', line.get('points', ()))]
             payload['camera'] = {

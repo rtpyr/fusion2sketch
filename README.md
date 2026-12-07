@@ -35,13 +35,27 @@ Run the host-independent tests with the command above. Selector result fixtures 
 
 An optional stroke bank can be selected in the **Drawing Style** group (default: `cad2sketch/data/stroke_bank.json`). The JSON may be a list or an object with a `strokes` list. Each entry needs `points: [[x, y], ...]`; optional `stroke_type` (`line`, `curve`, `ellipse`, or `any`), `line_types` (target `kind` values such as `feature`, `silhouette`, or `construction`), `designer`, `pressure`, `opacity_profile`, and numeric `overshoot` metadata refine matching and rendering. Pressure and opacity may be scalar arrays or `{ "values": [...] }`; overshoot may be a scalar fraction/distance or `{ "start": ..., "end": ... }`. The matcher filters declared classes, registers strokes with ICP, reranks by symmetric Hausdorff and curvature, then chooses reproducibly among the configured top matches. The canvas samples pressure/opacity along the matched stroke and draws overshoot when provided. This user-provided asset path is ignored by Git. Only add stroke data when you have redistribution rights.
 
+## Concept stroke models (OpenSketch-calibrated)
+
+**Drawing Style → Concept stroke model** can switch from *Current* to *OpenSketch procedural* or *OpenSketch learned*. Each selected line is then drawn as one or more light, tapered, overlapping pen passes. Pass counts, endpoint overshoot, spread, bow, tremor and pressure are calibrated on the CC0 [OpenSketch](https://repo-sam.inria.fr/d3/OpenSketch/) dataset (Gryaditskaya et al., SIGGRAPH Asia 2019). Line selection is unchanged and no extra dependency is needed. To compare the three renderers on one model and camera, run `python tools/concept_compare.py --out comparison.html`. See [the OpenSketch note](docs/research/2026-12-07-opensketch-concept-sketch.md) for measurements, licensing and limits. Refitting needs the downloaded dataset and numpy (`tools/opensketch/`).
+
+## Roadmap: running the original CAD2Sketch pipeline from Fusion
+
+The next major step is a faithful port. The original CAD2Sketch stages (construction-line generation, intersection graph, Gurobi MILP line selection, and OpenSketch stroke stylization) will run unchanged on Fusion data. The plan has two parts:
+
+- **Fusion adapter.** The add-in exports each timeline step into the same data-folder format the original's Onshape downloader produced: per-step B-rep details, tessellated edges and faces, meshes, sketches with constraints, and silhouettes, in meters.
+- **Reference engine sidecar.** Fusion's embedded Python (3.14, no numpy) cannot load the original's dependencies (`pythonocc-core`, `igl`, `gurobipy`, `pylowstroke`, …). A separate pinned Python 3.8 environment therefore imports the original modules from a local checkout and runs them. The add-in launches it in the background and shows the results in the existing preview.
+
+The current built-in engine stays as the zero-setup fallback. The full module-by-module classification, data contract, dependency issues and deviation register are in the [migration plan](docs/decisions/2026-12-07-faithful-port-migration-plan.md). This is not implemented yet.
+
 ## Project layout
 
-- `cad2sketch/core/`: camera projection, visibility runs, heuristic and optional Gurobi line selection, ICP stroke matching, and palette serialization.
+- `cad2sketch/core/`: camera projection, visibility runs, heuristic and optional Gurobi line selection, ICP and reference-style stroke matching, OpenSketch-calibrated concept strokes, and palette serialization.
 - `cad2sketch/fusion/`: Fusion command, B-rep sampling, feature classification, and sketch constraint extraction.
-- `ui/preview.html`: palette preview with PNG/JPEG export.
-- `tests/`: host-independent tests, selector and geometry fixtures, and a Fusion model builder.
-- `docs/`: setup, architecture, research notes, and project knowledge index.
+- `ui/preview.html`: palette preview with PNG/JPEG, vector JSON, SVG and OBJ export.
+- `tools/`: offline evaluation, OpenSketch fitting, and renderer comparison scripts.
+- `tests/`: host-independent tests, selector and geometry fixtures, and Fusion model and benchmark scripts.
+- `docs/`: setup, architecture, decisions, research notes, and project knowledge index.
 
 The add-in's internal name, manifest name, and Fusion display name are all **CAD2Sketch**.
 

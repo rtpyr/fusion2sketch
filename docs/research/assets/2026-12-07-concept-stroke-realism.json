@@ -1,0 +1,98 @@
+{
+ "descriptive (registered straight edges)": {
+  "n_real_held_out": 190,
+  "current": {
+   "classifier_accuracy": 0.997,
+   "bow_log_err": 2.075,
+   "tremor_log_err": 0.342,
+   "taper_err": 0.554,
+   "pressure_level_err": 0.528
+  },
+  "procedural": {
+   "classifier_accuracy": 0.882,
+   "bow_log_err": 0.088,
+   "tremor_log_err": 0.838,
+   "taper_err": 0.155,
+   "pressure_level_err": 0.049
+  },
+  "learned": {
+   "classifier_accuracy": 0.766,
+   "bow_log_err": 0.167,
+   "tremor_log_err": 0.184,
+   "taper_err": 0.143,
+   "pressure_level_err": 0.111
+  }
+ },
+ "scaffold (straight)": {
+  "n_real_held_out": 633,
+  "current": {
+   "classifier_accuracy": 0.999,
+   "bow_log_err": 1.58,
+   "tremor_log_err": 0.269,
+   "taper_err": 0.532,
+   "pressure_level_err": 0.66
+  },
+  "procedural": {
+   "classifier_accuracy": 0.868,
+   "bow_log_err": 0.166,
+   "tremor_log_err": 0.516,
+   "taper_err": 0.127,
+   "pressure_level_err": 0.023
+  },
+  "learned": {
+   "classifier_accuracy": 0.742,
+   "bow_log_err": 0.233,
+   "tremor_log_err": 0.308,
+   "taper_err": 0.105,
+   "pressure_level_err": 0.051
+  }
+ },
+ "axis (straight)": {
+  "n_real_held_out": 231,
+  "current": {
+   "classifier_accuracy": 1.0,
+   "bow_log_err": 1.418,
+   "tremor_log_err": 0.271,
+   "taper_err": 0.502,
+   "pressure_level_err": 0.712
+  },
+  "procedural": {
+   "classifier_accuracy": 0.862,
+   "bow_log_err": 0.221,
+   "tremor_log_err": 0.553,
+   "taper_err": 0.106,
+   "pressure_level_err": 0.094
+  },
+  "learned": {
+   "classifier_accuracy": 0.734,
+   "bow_log_err": 0.086,
+   "tremor_log_err": 0.238,
+   "taper_err": 0.108,
+   "pressure_level_err": 0.094
+  }
+ },
+ "vp_line (straight)": {
+  "n_real_held_out": 134,
+  "current": {
+   "classifier_accuracy": 1.0,
+   "bow_log_err": 1.443,
+   "tremor_log_err": 0.287,
+   "taper_err": 0.534,
+   "pressure_level_err": 0.687
+  },
+  "procedural": {
+   "classifier_accuracy": 0.836,
+   "bow_log_err": 0.216,
+   "tremor_log_err": 0.531,
+   "taper_err": 0.144,
+   "pressure_level_err": 0.074
+  },
+  "learned": {
+   "classifier_accuracy": 0.728,
+   "bow_log_err": 0.114,
+   "tremor_log_err": 0.23,
+   "taper_err": 0.113,
+   "pressure_level_err": 0.042
+  }
+ }
+}

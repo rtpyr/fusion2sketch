@@ -246,7 +246,21 @@ def _overshoot_points(points, overshoot, target_points):
 
 
 def to_palette_payload(lines, width=1024, height=1024, roughness=0.6, stroke_profiles=None,
-                       stroke_bank=None, stroke_seed=0, stroke_top_k=10):
+                       stroke_bank=None, stroke_seed=0, stroke_top_k=10, concept_style=None,
+                       concept_fidelity=1.0):
+    """Serialize selected lines for the preview palette.
+
+    ``concept_style`` ('procedural' or 'learned') replaces the default
+    per-line rendering with OpenSketch-calibrated pen passes from
+    ``concept_style.stylize_concept``; line selection is unaffected.
+    """
+    if concept_style:
+        from .concept_style import stylize_concept
+        strokes = stylize_concept(lines, width, height, concept_style, seed=stroke_seed,
+                                  fidelity=concept_fidelity)
+        return {'width': width, 'height': height, 'roughness': 0.0,
+                'style_pipeline': 'opensketch-' + concept_style, 'matched_strokes': 0,
+                'source_lines': len(lines), 'lines': strokes}
     from .stylization import match_stroke
     result, matched_count = [], 0
     for index, line in enumerate(lines):

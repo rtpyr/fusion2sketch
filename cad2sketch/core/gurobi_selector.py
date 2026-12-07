@@ -7,7 +7,7 @@ that is unavailable is not inferred here. Operation-specific extrusion flow
 still requires explicit `extrusion_paths` annotations from its extractor.
 """
 
-from .engine import _line_intersections
+from .engine import _line_intersections, _overlap_ratio
 from .constraint_evidence import MIDPOINT_CATEGORIES
 
 
@@ -23,16 +23,46 @@ def _intersection_groups(lines, order, tolerance):
     groups = [[] for _ in lines]
     hits_by_line = [dict() for _ in lines]
     for position, current in enumerate(order):
-        point_groups = {}
+        point_hits = []
         for previous in order[:position]:
             hits = _line_intersections(lines[previous], lines[current], tolerance)
             if not hits:
                 continue
             hits_by_line[current][previous] = hits
             for _, _, hit in hits:
-                key = (round(hit[0] / tolerance), round(hit[1] / tolerance))
-                point_groups.setdefault(key, set()).add(previous)
-        groups[current] = [set(ids) for ids in point_groups.values()]
+                point_hits.append(((hit[0], hit[1]), previous))
+
+        # Cluster by Euclidean distance instead of rounding into fixed grid
+        # cells. A crossing close to a cell boundary must still be the same
+        # graph node, and adjacent polyline segments often report the same hit.
+        buckets = {}
+        parent = list(range(len(point_hits)))
+
+        def find(index):
+            while parent[index] != index:
+                parent[index] = parent[parent[index]]
+                index = parent[index]
+            return index
+
+        def union(first, second):
+            first_root, second_root = find(first), find(second)
+            if first_root != second_root:
+                parent[second_root] = first_root
+
+        for hit_index, (point, _) in enumerate(point_hits):
+            cell = (int(point[0] // tolerance), int(point[1] // tolerance))
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    for other_index in buckets.get((cell[0] + dx, cell[1] + dy), ()):
+                        other = point_hits[other_index][0]
+                        if (point[0] - other[0]) ** 2 + (point[1] - other[1]) ** 2 <= tolerance ** 2:
+                            union(hit_index, other_index)
+            buckets.setdefault(cell, []).append(hit_index)
+
+        point_groups = {}
+        for hit_index, (_, previous) in enumerate(point_hits):
+            point_groups.setdefault(find(hit_index), set()).add(previous)
+        groups[current] = list(point_groups.values())
     return groups, hits_by_line
 
 
@@ -64,12 +94,20 @@ def _depth_occlusions(lines, hits_by_line, depth_tolerance):
     return sorted(pairs)
 
 
-def _overlap_map(lines, ids, id_to_index):
+def _overlap_map(lines, ids, id_to_index, tolerance):
     result = [set() for _ in lines]
     for i, line in enumerate(lines):
         for other in line.get('overlapping_line_ids', ()):
             if other in id_to_index:
                 result[i].add(id_to_index[other])
+        # Infer only near-complete, symmetric overlaps. Partial shared edges
+        # remain useful graph evidence and should not be treated as duplicates.
+        for j in range(i):
+            forward = _overlap_ratio(line, lines[j], tolerance)
+            backward = _overlap_ratio(lines[j], line, tolerance)
+            if min(forward, backward) >= 0.85:
+                result[i].add(j)
+                result[j].add(i)
     return result
 
 
@@ -217,7 +255,7 @@ def select_lines_gurobi(lines, lambda_1=0.5, lambda_2=0.1, lambda_0=1.0,
     order = sorted(range(count), key=lambda i: (lines[i].get('sequence', i), i))
     anchor_groups, hits_by_line = _intersection_groups(lines, order, intersection_tolerance)
     occlusions = _depth_occlusions(lines, hits_by_line, depth_tolerance)
-    overlaps = _overlap_map(lines, ids, id_to_index)
+    overlaps = _overlap_map(lines, ids, id_to_index, intersection_tolerance)
 
     model = gp.Model('cad2sketch_reference_line_selection')
     model.Params.OutputFlag = 1 if verbose else 0

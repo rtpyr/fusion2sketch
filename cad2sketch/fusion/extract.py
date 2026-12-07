@@ -306,9 +306,15 @@ def _sketch_plane_scaffold(sketch, sequence):
         y_axis = tuple(value / y_length for value in y_axis)
 
         points = []
+        endpoints = []
         curves = sketch.sketchCurves
         for index in range(curves.count):
-            points.extend(_curve_points(sketch, curves.item(index), samples=8))
+            curve = curves.item(index)
+            curve_points = _curve_points(sketch, curve, samples=8)
+            points.extend(curve_points)
+            endpoint_points = _curve_points(sketch, curve, samples=1)
+            if endpoint_points:
+                endpoints.extend((endpoint_points[0], endpoint_points[-1]))
         if len(points) < 2:
             return []
 
@@ -337,10 +343,39 @@ def _sketch_plane_scaffold(sketch, sequence):
             ((x_mid, y_min), (x_mid, y_max)),
             ((x_min, y_mid), (x_max, y_mid)),
         ]
+
+        # The reference builds two sketch-plane grid lines through each
+        # authored vertex, then merges coincident lines. In Fusion we can
+        # recover the vertex positions from sketch curves and clip those
+        # axis-parallel guides to the geometry bounds. Perspective projection
+        # gives the planar grid its depth cues in the generated view.
+        grid_segments = []
+        coordinate_tolerance = max(span * 1e-6, 1e-9)
+        grid_coordinates = {
+            (0, round(value / coordinate_tolerance)) for value in (x_min, x_mid, x_max)
+        } | {
+            (1, round(value / coordinate_tolerance)) for value in (y_min, y_mid, y_max)
+        }
+        for endpoint in endpoints:
+            local_x = sum((endpoint[i] - origin[i]) * x_axis[i] for i in range(3))
+            local_y = sum((endpoint[i] - origin[i]) * y_axis[i] for i in range(3))
+            for axis, coordinate in ((0, local_x), (1, local_y)):
+                if axis == 0:
+                    key = (axis, round(coordinate / coordinate_tolerance))
+                    segment = ((x_min, coordinate), (x_max, coordinate))
+                else:
+                    key = (axis, round(coordinate / coordinate_tolerance))
+                    segment = ((coordinate, y_min), (coordinate, y_max))
+                if key not in grid_coordinates:
+                    grid_coordinates.add(key)
+                    grid_segments.append(segment)
+        segments.extend(grid_segments)
+
         return [{'points': [point_at(*a), point_at(*b)], 'kind': 'scaffold',
                  'priority': 0.1, 'visibility': 0.7, 'clutter': 0.0,
                  'sequence': sequence + 10 + index, 'operation': 'sketch-scaffold',
-                 'scaffold_group': 'sketch-plane:%d' % sequence}
+                 'scaffold_group': 'sketch-plane:%d' % sequence,
+                 'scaffold_role': 'plane-grid' if index >= 6 else 'plane-frame'}
                 for index, (a, b) in enumerate(segments)]
     except Exception:
         # A sketch with incomplete plane metadata still keeps its authored curves.

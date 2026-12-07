@@ -74,8 +74,10 @@ function render(data){
   ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
   const roughness=Number(payload.roughness)||0;
   for(const line of payload.lines||[])drawLine(line,roughness);
-  const source=payload.style_pipeline==='bank-matched'?
-    `${payload.matched_strokes||0} bank-matched`:'procedural strokes';
+  const pipeline=String(payload.style_pipeline||'');
+  const source=pipeline==='bank-matched'?`${payload.matched_strokes||0} bank-matched`:
+    pipeline.startsWith('opensketch-')?`OpenSketch ${pipeline.slice(11)} passes from ${payload.source_lines||0} lines`:
+    'procedural strokes';
   status.textContent=payload.lines.length
     ? `Preview ready · ${payload.lines.length} strokes · ${source} · ${canvas.width} × ${canvas.height} px`
     : 'Preview received, but it contains 0 strokes.';

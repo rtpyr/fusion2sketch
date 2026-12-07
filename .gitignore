@@ -49,3 +49,7 @@ gurobi.env
 
 # Optional user-provided / potentially licensed stroke assets
 cad2sketch/data/stroke_bank.json
+
+# Local-only reference data converted from the CAD2Sketch release / OpenSketch
+# (internal-research EULA; never commit)
+local_data/
