@@ -44,6 +44,9 @@ def _log(message):
         pass
 
 
+CAMERA_RADIUS = 1.4  # camera distance in bounding-box diagonals (reference default)
+
+
 def _viewport_camera_angles():
     """Translate Fusion's active camera direction into CAD2Sketch angles."""
     try:
@@ -131,16 +134,8 @@ class _Created(adsk.core.CommandCreatedEventHandler):
         body_input.addSelectionFilter('Bodies')
         body_input.setSelectionLimits(1, 0)
 
-        camera = inputs.addGroupCommandInput('camera', 'Camera')
-        camera.isExpanded = True
-        camera_inputs = camera.children
-        theta_default, phi_default = _viewport_camera_angles()
-        _log('camera defaults from Fusion viewport: theta=%.2f phi=%.2f' %
-             (theta_default, phi_default))
-        camera_inputs.addFloatSpinnerCommandInput('theta', 'Theta', '', 0, 180, 1, theta_default)
-        camera_inputs.addFloatSpinnerCommandInput('phi', 'Phi', '', 0, 360, 1, phi_default)
-        camera_inputs.addValueInput('radius', 'Distance (bounding-box diagonals)', '',
-                                    adsk.core.ValueInput.createByReal(1.4))
+        # No camera controls: the drawing uses the Fusion viewport's view
+        # direction at execute time and the reference distance CAMERA_RADIUS.
 
         construction = inputs.addGroupCommandInput('constructionGroup', 'Construction Lines')
         construction.isExpanded = True
@@ -196,16 +191,15 @@ class _Created(adsk.core.CommandCreatedEventHandler):
         designers = _reference_designers()
         concept_style.listItems.add('Current', not designers,
                                     'Existing renderer: roughness and optional stroke bank')
-        concept_style.listItems.add('OpenSketch procedural', False,
-                                    'Rule-based pen passes calibrated on OpenSketch designer strokes')
-        concept_style.listItems.add('OpenSketch learned', False,
-                                    'Pen passes sampled from a small model fitted on OpenSketch strokes')
+        # The OpenSketch procedural/learned renderers (core/concept_style.py)
+        # replace CAD2Sketch's stroke matching, so they are not offered here;
+        # OpenSketch is the export format (npr_sketch.*) of the reference style.
         concept_style.listItems.add('CAD2Sketch reference', bool(designers),
                                     'Original CAD2Sketch stroke pipeline: each line is replaced by a '
                                     'real OpenSketch stroke from the chosen designer')
         concept_style.tooltipDescription = (
-            'OpenSketch models draw each selected line as one or more light, overlapping, tapered pen '
-            'passes with measured overshoot and trajectory variation. Line selection is unchanged.')
+            'CAD2Sketch reference replaces each selected line with a real designer stroke and saves '
+            'npr_sketch.json/.svg/.png. Current draws the lines procedurally. Line selection is unchanged.')
         execute_handler.concept_style_input = concept_style
         designer = style_inputs.addDropDownCommandInput(
             'designer', 'Designer (reference)', adsk.core.DropDownStyles.TextListDropDownStyle)
@@ -266,7 +260,6 @@ class _Execute(adsk.core.CommandEventHandler):
             _log('execute started')
             inputs = args.firingEvent.sender.commandInputs
             geometry_inputs = inputs.itemById('geometry').children
-            camera_inputs = inputs.itemById('camera').children
             construction_inputs = inputs.itemById('constructionGroup').children
             ablation_inputs = inputs.itemById('ablations').children
             visibility_inputs = inputs.itemById('visibilityGroup').children
@@ -274,12 +267,14 @@ class _Execute(adsk.core.CommandEventHandler):
             style_inputs = inputs.itemById('style').children
             body_input = geometry_inputs.itemById('bodies')
             bodies = [body_input.selection(i).entity for i in range(body_input.selectionCount)]
-            theta, phi = camera_inputs.itemById('theta').value, camera_inputs.itemById('phi').value
+            theta, phi = _viewport_camera_angles()
+            radius = CAMERA_RADIUS
+            _log('camera from Fusion viewport: theta=%.2f phi=%.2f radius=%.2f' % (theta, phi, radius))
             design = adsk.fusion.Design.cast(_app.activeProduct)
             component = bodies[0].parentComponent if bodies else None
             lines, center = extract_bodies(bodies, theta, phi,
                 construction_inputs.itemById('construction').value, component,
-                camera_inputs.itemById('radius').value, design)
+                radius, design)
             _log('geometry extraction completed: %d candidates' % len(lines))
             all_candidates = [dict(line, model_points=list(line.get('points', ()))) for line in lines]
             if ablation_inputs.itemById('finalOnly').value:
@@ -325,7 +320,7 @@ class _Execute(adsk.core.CommandEventHandler):
             # Selection intersections, occlusions, and midpoint candidate
             # classification are defined in drawing space, so project before
             # invoking either the Gurobi model or the heuristic.
-            lines = project_lines(lines, center, theta, phi, camera_inputs.itemById('radius').value)
+            lines = project_lines(lines, center, theta, phi, radius)
             selection_lines = lines
             if not visibility_inputs.itemById('visibilityAware').value:
                 selection_lines = [dict(line, render_visibility=line.get('visibility', 1.0),
@@ -357,9 +352,7 @@ class _Execute(adsk.core.CommandEventHandler):
                 # Mirror the dialog default when the dropdown is unavailable.
                 concept_style = 'reference' if _reference_designers() else None
             else:
-                concept_style = {'OpenSketch procedural': 'procedural',
-                                 'OpenSketch learned': 'learned',
-                                 'CAD2Sketch reference': 'reference'}.get(concept_item.name, None)
+                concept_style = {'CAD2Sketch reference': 'reference'}.get(concept_item.name, None)
             reference_bank = reference_stylesheet = None
             if concept_style == 'reference':
                 designer_item = (self.designer_input.selectedItem
@@ -382,7 +375,7 @@ class _Execute(adsk.core.CommandEventHandler):
                             for point in line.get('model_points', line.get('points', ()))]
             payload['camera'] = {
                 'theta': theta, 'phi': phi,
-                'radius': camera_inputs.itemById('radius').value,
+                'radius': radius,
                 'center': list(center),
             }
             payload['model_bounds'] = {
@@ -404,7 +397,7 @@ class _Execute(adsk.core.CommandEventHandler):
                 doc = _app.activeDocument
                 payload['npr_sketch_path'] = write_npr_sketch(
                     payload, _export_root(), doc.name if doc else 'untitled',
-                    theta, phi, camera_inputs.itemById('radius').value)
+                    theta, phi, radius)
                 _log('exported OpenSketch sketch to %s' % payload['npr_sketch_path'])
             except Exception:
                 _log('OpenSketch export failed:\n' + traceback.format_exc())
