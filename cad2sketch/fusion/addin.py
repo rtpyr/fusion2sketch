@@ -11,6 +11,7 @@ import adsk.core
 import adsk.fusion
 
 from ..core.engine import project_lines, select_lines, to_palette_payload
+from ..core.opensketch_export import to_opensketch, write_npr_sketch
 from ..core.stylization import load_stroke_bank
 from .extract import extract_bodies, timeline_summary
 
@@ -62,11 +63,59 @@ def _viewport_camera_angles():
         return 60.0, 125.0
 
 
+def _reference_dir():
+    return os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..',
+                                        'local_data', 'reference'))
+
+
+def _export_root():
+    """Root of the per-document export tree (reference: ``data/``)."""
+    return os.path.join(os.path.expanduser('~'), 'Documents', 'CAD2Sketch')
+
+
+def _reference_designers():
+    folder = _reference_dir()
+    try:
+        names = sorted(name[:-len('_bank.json')] for name in os.listdir(folder)
+                       if name.endswith('_bank.json'))
+    except OSError:
+        return []
+    return [name for name in names
+            if os.path.isfile(os.path.join(folder, 'stylesheets', name + '.json'))]
+
+
+_reference_cache = {}
+
+
+def _load_reference_designer(name):
+    if name not in _reference_cache:
+        from ..core.reference_style import ReferenceBank
+        folder = _reference_dir()
+        bank_path = os.path.join(folder, name + '_bank.json')
+        sheet_path = os.path.join(folder, 'stylesheets', name + '.json')
+        if not (os.path.isfile(bank_path) and os.path.isfile(sheet_path)):
+            raise FileNotFoundError(
+                'CAD2Sketch reference style needs %s and %s' % (bank_path, sheet_path))
+        with open(sheet_path, 'r', encoding='utf-8') as stream:
+            sheet = json.load(stream)
+        _reference_cache[name] = (ReferenceBank.load(bank_path), sheet)
+        _log('loaded reference designer %s' % name)
+    return _reference_cache[name]
+
+
 class _Created(adsk.core.CommandCreatedEventHandler):
     def __init__(self):
         super().__init__()
 
     def notify(self, args):
+        try:
+            self._build(args)
+        except:
+            # Fusion silently swallows handler exceptions, which leaves the
+            # dialog truncated after the failing input; make it visible.
+            _log('command input creation failed:\n' + traceback.format_exc())
+
+    def _build(self, args):
         _log('command created')
         command = args.command
         # Bind execution before building the command UI so an input-creation
@@ -142,15 +191,33 @@ class _Created(adsk.core.CommandCreatedEventHandler):
         style_inputs = style.children
         concept_style = style_inputs.addDropDownCommandInput(
             'conceptStyle', 'Concept stroke model', adsk.core.DropDownStyles.TextListDropDownStyle)
-        concept_style.listItems.add('Current', True, 'Existing renderer: roughness and optional stroke bank')
+        # The CAD2Sketch reference style is the default whenever a designer bank
+        # is installed; without one it cannot run, so fall back to Current.
+        designers = _reference_designers()
+        concept_style.listItems.add('Current', not designers,
+                                    'Existing renderer: roughness and optional stroke bank')
         concept_style.listItems.add('OpenSketch procedural', False,
                                     'Rule-based pen passes calibrated on OpenSketch designer strokes')
         concept_style.listItems.add('OpenSketch learned', False,
                                     'Pen passes sampled from a small model fitted on OpenSketch strokes')
+        concept_style.listItems.add('CAD2Sketch reference', bool(designers),
+                                    'Original CAD2Sketch stroke pipeline: each line is replaced by a '
+                                    'real OpenSketch stroke from the chosen designer')
         concept_style.tooltipDescription = (
             'OpenSketch models draw each selected line as one or more light, overlapping, tapered pen '
             'passes with measured overshoot and trajectory variation. Line selection is unchanged.')
         execute_handler.concept_style_input = concept_style
+        designer = style_inputs.addDropDownCommandInput(
+            'designer', 'Designer (reference)', adsk.core.DropDownStyles.TextListDropDownStyle)
+        for name in designers:
+            designer.listItems.add(name, name == 'Professional6' or
+                                   (name == designers[0] and 'Professional6' not in designers))
+        if not designers:
+            designer.listItems.add('(no banks in local_data/reference)', True)
+        designer.tooltipDescription = (
+            'Designer stroke bank and stylesheet used by "CAD2Sketch reference". '
+            'Banks are read from local_data/reference/<designer>_bank.json.')
+        execute_handler.designer_input = designer
         roughness_input = style_inputs.addIntegerSpinnerCommandInput(
             'roughness', 'Stroke roughness (%)', 0, 100, 5, 60)
         execute_handler.roughness_input = roughness_input
@@ -162,7 +229,7 @@ class _Created(adsk.core.CommandCreatedEventHandler):
         bank_path = os.path.abspath(os.path.join(
             os.path.dirname(__file__), '..', 'data', 'stroke_bank.json'))
         bank_input = style_inputs.addStringValueInput(
-            'strokeBankPath', 'Stroke bank JSON', bank_path, False)
+            'strokeBankPath', 'Stroke bank JSON', bank_path)
         execute_handler.stroke_bank_path_input = bank_input
         bank_input.tooltipDescription = (
             'Optional external stroke bank. Entries may include points, stroke_type, line_types, '
@@ -191,6 +258,7 @@ class _Execute(adsk.core.CommandEventHandler):
         self.match_top_k_input = None
         self.style_seed_input = None
         self.concept_style_input = None
+        self.designer_input = None
 
     def notify(self, args):
         global _last_payload
@@ -285,9 +353,19 @@ class _Execute(adsk.core.CommandEventHandler):
             resolution = int(selected_resolution.name.split(' ')[0]) if selected_resolution else 1024
             concept_item = (self.concept_style_input.selectedItem
                             if self.concept_style_input is not None else None)
-            concept_style = {'OpenSketch procedural': 'procedural',
-                             'OpenSketch learned': 'learned'}.get(
-                                 concept_item.name if concept_item else '', None)
+            if concept_item is None:
+                # Mirror the dialog default when the dropdown is unavailable.
+                concept_style = 'reference' if _reference_designers() else None
+            else:
+                concept_style = {'OpenSketch procedural': 'procedural',
+                                 'OpenSketch learned': 'learned',
+                                 'CAD2Sketch reference': 'reference'}.get(concept_item.name, None)
+            reference_bank = reference_stylesheet = None
+            if concept_style == 'reference':
+                designer_item = (self.designer_input.selectedItem
+                                 if self.designer_input is not None else None)
+                reference_bank, reference_stylesheet = _load_reference_designer(
+                    designer_item.name if designer_item else 'Professional6')
             payload = to_palette_payload(lines,
                 width=resolution, height=resolution,
                 roughness=(self.roughness_input.value / 100.0
@@ -297,7 +375,9 @@ class _Execute(adsk.core.CommandEventHandler):
                              if self.style_seed_input is not None else 0),
                 stroke_top_k=(self.match_top_k_input.value
                               if self.match_top_k_input is not None else 10),
-                concept_style=concept_style)
+                concept_style=concept_style,
+                reference_bank=reference_bank,
+                reference_stylesheet=reference_stylesheet)
             model_points = [point for line in all_candidates
                             for point in line.get('model_points', line.get('points', ()))]
             payload['camera'] = {
@@ -317,6 +397,17 @@ class _Execute(adsk.core.CommandEventHandler):
                 for index, line in enumerate(all_candidates)
                 if line.get('kind') in ('feature', 'silhouette', 'operation-profile')]
             payload['timeline'] = timeline_summary(design) if design else []
+            # As in the released CAD2Sketch, the finished drawing (after line
+            # selection and stroke matching) is exported in OpenSketch format.
+            payload['npr_sketch'] = to_opensketch(payload)
+            try:
+                doc = _app.activeDocument
+                payload['npr_sketch_path'] = write_npr_sketch(
+                    payload, _export_root(), doc.name if doc else 'untitled',
+                    theta, phi, camera_inputs.itemById('radius').value)
+                _log('exported OpenSketch sketch to %s' % payload['npr_sketch_path'])
+            except Exception:
+                _log('OpenSketch export failed:\n' + traceback.format_exc())
             _last_payload = json.dumps(payload)
             palette = _app.userInterface.palettes.itemById(_palette_id)
             if not palette:

@@ -251,15 +251,57 @@ def _overshoot_points(points, overshoot, target_points):
          last[1]+(last[1]-before[1])*end/last_len)]
 
 
+def _reference_payload(lines, width, height, bank, stylesheet, seed=0):
+    """Released CAD2Sketch ``--npr_rendering`` strokes from a designer's real
+    OpenSketch strokes (``reference_style``). ``bank`` is a ``ReferenceBank``,
+    ``stylesheet`` the matching designer stylesheet dict."""
+    from .reference_style import fusion_edge_record, pen_width, stylize
+    if bank is None or stylesheet is None:
+        raise ValueError('CAD2Sketch reference style needs a designer bank and stylesheet')
+    final_feature_id = max((int(line.get('feature_id', line.get('sequence', 0)) or 0)
+                            for line in lines), default=0) + 1
+    edges = [fusion_edge_record(line, final_feature_id) for line in lines]
+    projected = [[(x * width, y * height) for x, y in line['points']] for line in lines]
+    styled = stylize(edges, projected, bank, stylesheet, seed=seed, display=max(width, height))
+    pen = pen_width(max(width, height))
+    result = []
+    for order, stroke in enumerate(styled['strokes']):
+        line = lines[stroke['synthetic_index']]
+        result.append({
+            'id': order,
+            'points': [[round(x * width, 2), round(y * height, 2)] for x, y in line['points']],
+            'stroke_points': [[round(x, 2), round(y, 2)] for x, y in stroke['points']],
+            # The reference plots constant line width with alpha = pressure.
+            'width': pen, 'opacity': 1.0,
+            'pressure': [1.0] * len(stroke['points']),
+            'opacity_profile': [round(v, 4) for v in stroke['pressure']],
+            'kind': line.get('kind', 'feature'),
+            'line_type': stroke.get('label'), 'role': stroke.get('label'),
+            'source_line': stroke['synthetic_index'],
+            'feature_id': line.get('feature_id', line.get('sequence', stroke['synthetic_index'])),
+            'operation': line.get('operation'),
+            'feature_name': line.get('feature_name', ''),
+            'model_points': [[float(v) for v in p] for p in line.get('model_points', ())],
+            'style': 'cad2sketch-reference', 'designer': bank.designer,
+            'match_score': round(stroke['hausdorff'], 3), 'stroke_source': stroke['source_index'],
+        })
+    return {'width': width, 'height': height, 'roughness': 0.0,
+            'style_pipeline': 'cad2sketch-reference', 'designer': bank.designer,
+            'matched_strokes': len(result), 'source_lines': len(lines), 'lines': result}
+
+
 def to_palette_payload(lines, width=1024, height=1024, roughness=0.6, stroke_profiles=None,
                        stroke_bank=None, stroke_seed=0, stroke_top_k=10, concept_style=None,
-                       concept_fidelity=1.0):
+                       concept_fidelity=1.0, reference_bank=None, reference_stylesheet=None):
     """Serialize selected lines for the preview palette.
 
     ``concept_style`` ('procedural' or 'learned') replaces the default
     per-line rendering with OpenSketch-calibrated pen passes from
     ``concept_style.stylize_concept``; line selection is unaffected.
     """
+    if concept_style == 'reference':
+        return _reference_payload(lines, width, height, reference_bank, reference_stylesheet,
+                                  stroke_seed)
     if concept_style:
         from .concept_style import stylize_concept
         strokes = stylize_concept(lines, width, height, concept_style, seed=stroke_seed,

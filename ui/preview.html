@@ -22,7 +22,7 @@ select{padding-right:28px;cursor:pointer}
 <header>
   <button onclick="download('image/png')">Export PNG</button>
   <button onclick="download('image/jpeg')">Export JPEG</button>
-  <button onclick="downloadOpenSketchJson()">Vector sketch JSON</button>
+  <button onclick="downloadOpenSketchJson()">OpenSketch JSON</button>
   <button onclick="downloadObj()">3D lines OBJ</button>
   <select id="attributeFeature"><option value="feature_id">Color by feature</option><option value="line_type">Color by line type</option></select>
   <button onclick="downloadStrokeAttributes()">Stroke attributes SVG</button>
@@ -76,10 +76,12 @@ function render(data){
   for(const line of payload.lines||[])drawLine(line,roughness);
   const pipeline=String(payload.style_pipeline||'');
   const source=pipeline==='bank-matched'?`${payload.matched_strokes||0} bank-matched`:
+    pipeline==='cad2sketch-reference'?`CAD2Sketch strokes (${payload.designer||'reference'})`:
     pipeline.startsWith('opensketch-')?`OpenSketch ${pipeline.slice(11)} passes from ${payload.source_lines||0} lines`:
     'procedural strokes';
   status.textContent=payload.lines.length
-    ? `Preview ready · ${payload.lines.length} strokes · ${source} · ${canvas.width} × ${canvas.height} px`
+    ? `Preview ready · ${payload.lines.length} strokes · ${source} · ${canvas.width} × ${canvas.height} px`+
+      (payload.npr_sketch_path?` · saved ${payload.npr_sketch_path}`:'')
     : 'Preview received, but it contains 0 strokes.';
 }
 
@@ -99,18 +101,9 @@ function saveText(name,text,mime){
 }
 
 function downloadOpenSketchJson(){
-  if(!payload)return;
-  const sketch={
-    format:'CAD2Sketch.VectorSketch',version:1,
-    width:payload.width,height:payload.height,
-    strokes:(payload.lines||[]).map(line=>({
-      points:line.stroke_points&&line.stroke_points.length>1?line.stroke_points:line.points,
-      width:line.width,opacity:line.opacity,pressure:line.pressure,
-      opacity_profile:line.opacity_profile,line_type:line.line_type||line.kind,
-      feature_id:line.feature_id,designer:line.designer||null
-    }))
-  };
-  saveText('cad2sketch_sketch.json',JSON.stringify(sketch,null,2),'application/json');
+  // OpenSketch-format sketch built by cad2sketch/core/opensketch_export.py.
+  if(!payload||!payload.npr_sketch)return;
+  saveText('npr_sketch.json',JSON.stringify(payload.npr_sketch),'application/json');
 }
 
 function downloadObj(){

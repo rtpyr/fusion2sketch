@@ -93,9 +93,9 @@ def polyline_length(points):
     return sum(hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(points, points[1:]))
 
 
-def eval_point(points, t):
+def eval_point(points, t, total=None):
     """Point at normalized arc length ``t`` (shapely ``interpolate``)."""
-    total = polyline_length(points)
+    total = polyline_length(points) if total is None else total
     if total <= 0 or len(points) < 2:
         return tuple(points[0])
     target = max(0.0, min(1.0, t)) * total
@@ -107,6 +107,12 @@ def eval_point(points, t):
             return (a[0] + u * (b[0] - a[0]), a[1] + u * (b[1] - a[1]))
         walked += seg
     return tuple(points[-1])
+
+
+def eval_points(points, count=10):
+    """``eval_point`` at ``count`` evenly spaced ``t``; length computed once."""
+    total = polyline_length(points)
+    return [eval_point(points, t / float(count - 1), total) for t in range(count)]
 
 
 def _mean(points):
@@ -168,17 +174,42 @@ def _point_polyline_distance(p, line):
     return min(_point_segment_distance(p, a, b) for a, b in zip(line, line[1:]))
 
 
+def _directed_vertex_distance(points, line):
+    """max over ``points`` of ``_point_polyline_distance(p, line)``, inlined."""
+    if len(line) == 1:
+        lx, ly = line[0][0], line[0][1]
+        return max(hypot(p[0] - lx, p[1] - ly) for p in points)
+    segments = []
+    for a, b in zip(line, line[1:]):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        segments.append((a[0], a[1], dx, dy, dx * dx + dy * dy))
+    worst = None
+    for p in points:
+        px, py = p[0], p[1]
+        best = None
+        for ax, ay, dx, dy, d2 in segments:
+            if d2 <= 0:
+                dist = hypot(px - ax, py - ay)
+            else:
+                t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / d2))
+                dist = hypot(px - ax - t * dx, py - ay - t * dy)
+            if best is None or dist < best:
+                best = dist
+        if worst is None or best > worst:
+            worst = best
+    return worst
+
+
 def hausdorff(first, second):
     """GEOS/shapely discrete Hausdorff: vertices to the other linestring."""
     if not first or not second:
         return float('inf')
-    return max(max(_point_polyline_distance(p, second) for p in first),
-               max(_point_polyline_distance(p, first) for p in second))
+    return max(_directed_vertex_distance(first, second), _directed_vertex_distance(second, first))
 
 
-def project_normalized(points, p):
+def project_normalized(points, p, total=None):
     """shapely ``LineString.project(Point, normalized=True)``."""
-    total = polyline_length(points)
+    total = polyline_length(points) if total is None else total
     if total <= 0:
         return 0.0
     best, best_along, walked = None, 0.0, 0.0
@@ -478,8 +509,8 @@ def match_straight(target, bank_points):
     t_len = polyline_length(target)
     if t_len <= 0 or polyline_length(bank_points) <= 0:
         return None
-    other = [eval_point(bank_points, t / 9.0) for t in range(10)]
-    s_pts = [eval_point(target, t / 9.0) for t in range(10)]
+    other = eval_points(bank_points)
+    s_pts = eval_points(target)
     simplified = rdp(other, t_len / 10.0)
     simplified_len = polyline_length(simplified)
     if simplified_len <= 0:
@@ -502,8 +533,8 @@ def match_straight(target, bank_points):
 
 def match_curve(target, bank_points):
     """``match_two_strokes_homography``."""
-    other = [eval_point(bank_points, t / 9.0) for t in range(10)]
-    s_pts = [eval_point(target, t / 9.0) for t in range(10)]
+    other = eval_points(bank_points)
+    s_pts = eval_points(target)
     h = find_homography(other, s_pts)
     if h is None:
         return None
@@ -538,13 +569,45 @@ def match_ellipse(target, bank_stroke):
 
 # ---------------------------------------------------------------- matching
 
+def _vertex_arc_fractions(points):
+    """``[project_normalized(points, v) for v in points]``, same result.
+
+    Vertex ``i`` lies on segment ``i`` (``t = 0``, distance exactly 0), and
+    ties keep the earliest segment, so segments after ``i`` never win and the
+    scan stops there. Segment data is computed once per stroke.
+    """
+    total = polyline_length(points)
+    if total <= 0:
+        return [0.0] * len(points)
+    segments, walked = [], 0.0
+    for a, b in zip(points, points[1:]):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        seg = hypot(dx, dy)
+        segments.append((a[0], a[1], dx, dy, seg, seg * seg, walked))
+        walked += seg
+    last = len(segments) - 1
+    fractions = []
+    for index, p in enumerate(points):
+        px, py = p[0], p[1]
+        best, best_along = None, 0.0
+        for ax, ay, dx, dy, seg, seg2, before in segments[:min(index, last) + 1]:
+            t = 0.0 if seg <= 0 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / seg2))
+            dist = hypot(px - ax - t * dx, py - ay - t * dy)
+            if best is None or dist < best:
+                best, best_along = dist, before + t * seg
+                if dist == 0.0:
+                    break
+        fractions.append(best_along / total)
+    return fractions
+
+
 def _apply_opacity_profile(points, mean_opacity, bank):
     keys = bank.profile_keys
     if not keys:
         return list(points), [mean_opacity] * len(points)
     best = min(range(len(keys)), key=lambda i: abs(keys[i] - mean_opacity))
     profile_ts = bank.profiles[best]['t']
-    coords_ts = [project_normalized(points, p) for p in points]
+    coords_ts = _vertex_arc_fractions(points)
     xs, ys = [p[0] for p in points], [p[1] for p in points]
     inserted = [(np_interp(t, coords_ts, xs), np_interp(t, coords_ts, ys)) for t in profile_ts]
     merged = sorted(zip(coords_ts + list(profile_ts), list(points) + inserted), key=lambda item: item[0])
