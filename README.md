@@ -1,5 +1,7 @@
 # CAD2Sketch for Fusion 360
 
+![Status: In Development](https://shields.io)
+
 CAD2Sketch is a Fusion 360 add-in that creates concept-sketch previews from selected B-rep bodies. Projection and line selection live in a host-independent Python package; Autodesk API access is isolated in `cad2sketch/fusion/`.
 
 ## Install in Fusion 360
